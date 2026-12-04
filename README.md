@@ -19,9 +19,12 @@ website                 thin Next.js shell: login + activity feed
 
 There is no local Docker on the dev machine. The database is an isolated `stewra` DB + role on the
 shared Postgres container on the host `stewra-server` (`/srv/docker`, bound to `127.0.0.1:5433`).
+Locally it is 5434, because 5433 is already the local port other projects use for `home`'s Postgres.
+`stewra-server` must be an ~/.ssh/config host that logs in as `charanstyle` (Tailscale SSH refuses
+the local username) — e.g. add it as an alias on the `Host stewra` line.
 
 ```bash
-npm run tunnel        # opens local 5433 -> stewra-server:127.0.0.1:5433 (background)
+npm run tunnel        # opens local 5434 -> stewra-server:127.0.0.1:5433 (background)
 cp .env.example backend/.env   # then fill DATABASE_URL / JWT_SECRET / VAULT_KEY
 ```
 

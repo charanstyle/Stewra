@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Keeps the Stewra dev tunnels (Postgres 127.0.0.1:5433, Redis :6379 -> stewra-server) alive.
+  Keeps the Stewra dev tunnels (Postgres 127.0.0.1:5434, Redis :6379 -> stewra-server) alive.
 
   Why: the forwards ride the `stewra-server` ControlMaster, and ~/.ssh/config's `ControlPersist 600`
   kills that master 10 minutes after the last SSH session closes - taking the forwards with it.

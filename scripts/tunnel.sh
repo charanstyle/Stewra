@@ -2,8 +2,13 @@
 #
 # Bring up the SSH tunnels that local development and the backend test suite need.
 #
-#   local 127.0.0.1:5433 -> stewra-server:127.0.0.1:5433   (the `postgres` container's published port)
+#   local 127.0.0.1:5434 -> stewra-server:127.0.0.1:5433   (the `postgres` container's published port)
 #   local 127.0.0.1:6379 -> stewra-server:<container-ip>:6379  (the `stewra-redis-1` container)
+#
+# Local 5434, not 5433: on the dev machine 5433 is already the local port other projects (TrueTalk,
+# RankRise, lookedtwice) forward to `home`'s Postgres. Two servers cannot share one local port, and
+# forward_fixed's "already listening" branch would silently accept that other project's forward —
+# a database with no stewra schema — and report the tunnel as up.
 #
 # Postgres publishes a host port on the server, so its forward is a fixed address. Redis does NOT —
 # `stewra-redis-1` only exposes 6379 on the docker network — so its address has to be resolved at
@@ -36,7 +41,8 @@ set -euo pipefail
 
 HOST=stewra-server
 REDIS_CONTAINER=stewra-redis-1
-PG_LOCAL=5433
+PG_LOCAL=5434
+PG_REMOTE=127.0.0.1:5433
 REDIS_LOCAL=6379
 
 # Where the redis forward's remote address is remembered between runs. Cancelling a forward requires
@@ -134,5 +140,5 @@ forward_redis() {
   echo "tunnel re-pointed: local ${REDIS_LOCAL} -> ${label} (${previous} -> ${redis_remote})"
 }
 
-forward_fixed "$PG_LOCAL" "127.0.0.1:${PG_LOCAL}" "${HOST} postgres"
+forward_fixed "$PG_LOCAL" "$PG_REMOTE" "${HOST} postgres"
 forward_redis

@@ -37,7 +37,7 @@ REPO_ROOT="$(cd "${HERE}/../.." && pwd)"
 # Kept in step with scripts/tunnel.sh, which owns the forward this script rides.
 HOST=stewra-server
 SERVER_ENV=/srv/docker/stewra/stewra.env
-PG_LOCAL=5433
+PG_LOCAL=5434
 REMOTE_PG=@postgres:5432
 
 die() { echo "error: $*" >&2; exit 1; }
