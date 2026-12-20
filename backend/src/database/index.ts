@@ -1,7 +1,10 @@
 import { Kysely, PostgresDialect } from 'kysely';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import { config } from '../config/unifiedConfig.js';
 import type { Database } from './types.js';
+
+// A `date` column is a calendar day; read it as that day in UTC, like the rest of the code does.
+types.setTypeParser(types.builtins.DATE, (day) => new Date(`${day}T00:00:00Z`));
 
 const pool = new Pool({
   connectionString: config.database.url,
