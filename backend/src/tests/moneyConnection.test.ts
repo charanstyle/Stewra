@@ -34,9 +34,7 @@ const LINK_TOKEN = 'link-sandbox-stand-in';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 function daysAgo(days: number): string {
   const d = new Date(Date.now() - days * MS_PER_DAY);
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
+  return d.toISOString().slice(0, 10);
 }
 
 interface StandInTransaction {

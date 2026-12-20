@@ -12,6 +12,9 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { requireNode24 } from './require-node24.mjs';
+
+requireNode24(process.versions.node);
 
 const require = createRequire(import.meta.url);
 const esbuildBin = require.resolve('esbuild/bin/esbuild');

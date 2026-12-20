@@ -49,7 +49,7 @@ const RECURRING_GAP_MAX_DAYS = 38;
 const CREEP_MIN_INCREASE_PERCENT = 10n;
 
 function parseDay(value: string): Date {
-  return new Date(`${value}T00:00:00`);
+  return new Date(`${value}T00:00:00Z`);
 }
 
 function daysBetween(earlier: Date, later: Date): number {

@@ -36,9 +36,11 @@ RUN npm run build:types && npm run build:agent && npm run build -w backend
 FROM debian:bookworm-slim AS voice
 ARG INSTALL_VOICE=true
 ARG WHISPER_CPP_REF=v1.7.4
+ARG WHISPER_CPP_COMMIT=8a9ad7844d6e2a10cddf4b92de4089d7ac2b14a9
 ARG WHISPER_MODEL_URL=https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin
 ARG WHISPER_MODEL_SHA256=a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
 ARG PIPER_RELEASE_URL=https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz
+ARG PIPER_RELEASE_SHA256=a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992
 ARG PIPER_VOICE_URL=https://huggingface.co/rhasspy/piper-voices/resolve/375a0fe641dea077c2a47b4e9a056d6da521eed3/en/en_US/amy/medium/en_US-amy-medium.onnx
 ARG PIPER_VOICE_SHA256=b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18
 ARG PIPER_VOICE_CONFIG_URL=https://huggingface.co/rhasspy/piper-voices/resolve/375a0fe641dea077c2a47b4e9a056d6da521eed3/en/en_US/amy/medium/en_US-amy-medium.onnx.json
@@ -51,24 +53,31 @@ RUN set -e; \
       *) printf "INSTALL_VOICE='%s' must be true or false\n" "$INSTALL_VOICE" >&2; exit 1 ;; \
     esac; \
     if [ "$INSTALL_VOICE" = "true" ]; then \
-      apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake git wget ca-certificates && \
+      apt-get update; \
+      apt-get install -y --no-install-recommends \
+        build-essential cmake git wget ca-certificates; \
       # whisper.cpp — static libs so whisper-cli is self-contained apart from libc/libgomp/libstdc++.
-      git clone --depth 1 --branch "$WHISPER_CPP_REF" https://github.com/ggerganov/whisper.cpp /build/whisper && \
-      cmake -S /build/whisper -B /build/whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF && \
-      cmake --build /build/whisper/build --target whisper-cli -j "$(nproc)" && \
-      cp /build/whisper/build/bin/whisper-cli /voice/bin/whisper-cli && \
+      git clone --depth 1 --branch "$WHISPER_CPP_REF" https://github.com/ggerganov/whisper.cpp /build/whisper; \
+      head=$(git -C /build/whisper rev-parse HEAD); \
+      if [ "$head" != "$WHISPER_CPP_COMMIT" ]; then \
+        printf 'whisper.cpp expected commit %s, found %s\n' "$WHISPER_CPP_COMMIT" "$head" >&2; \
+        exit 1; \
+      fi; \
+      cmake -S /build/whisper -B /build/whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF; \
+      cmake --build /build/whisper/build --target whisper-cli -j "$(nproc)"; \
+      cp /build/whisper/build/bin/whisper-cli /voice/bin/whisper-cli; \
       # whisper model (verified against WHISPER_MODEL_SHA256).
-      wget -qO /voice/models/ggml-base.en.bin "$WHISPER_MODEL_URL" && \
-      printf '%s  %s\n' "$WHISPER_MODEL_SHA256" /voice/models/ggml-base.en.bin | sha256sum -c - && \
+      wget -qO /voice/models/ggml-base.en.bin "$WHISPER_MODEL_URL"; \
+      printf '%s  %s\n' "$WHISPER_MODEL_SHA256" /voice/models/ggml-base.en.bin | sha256sum -c -; \
       # Piper release (bundles the piper binary, its shared libs, and espeak-ng-data).
-      wget -qO /build/piper.tar.gz "$PIPER_RELEASE_URL" && \
-      tar -xzf /build/piper.tar.gz -C /voice/piper --strip-components=1 && \
+      wget -qO /build/piper.tar.gz "$PIPER_RELEASE_URL"; \
+      printf '%s  %s\n' "$PIPER_RELEASE_SHA256" /build/piper.tar.gz | sha256sum -c -; \
+      tar -xzf /build/piper.tar.gz -C /voice/piper --strip-components=1; \
       # Piper voice (onnx weights + json config side by side, each verified by SHA-256).
-      wget -qO /voice/piper-voices/en_US-amy-medium.onnx "$PIPER_VOICE_URL" && \
-      printf '%s  %s\n' "$PIPER_VOICE_SHA256" /voice/piper-voices/en_US-amy-medium.onnx | sha256sum -c - && \
-      wget -qO /voice/piper-voices/en_US-amy-medium.onnx.json "$PIPER_VOICE_CONFIG_URL" && \
-      printf '%s  %s\n' "$PIPER_VOICE_CONFIG_SHA256" /voice/piper-voices/en_US-amy-medium.onnx.json | sha256sum -c - && \
+      wget -qO /voice/piper-voices/en_US-amy-medium.onnx "$PIPER_VOICE_URL"; \
+      printf '%s  %s\n' "$PIPER_VOICE_SHA256" /voice/piper-voices/en_US-amy-medium.onnx | sha256sum -c -; \
+      wget -qO /voice/piper-voices/en_US-amy-medium.onnx.json "$PIPER_VOICE_CONFIG_URL"; \
+      printf '%s  %s\n' "$PIPER_VOICE_CONFIG_SHA256" /voice/piper-voices/en_US-amy-medium.onnx.json | sha256sum -c -; \
       rm -rf /var/lib/apt/lists/* /build/whisper /build/piper.tar.gz ; \
     else \
       echo "INSTALL_VOICE=false — skipping voice toolchain (VOICE_ENABLED must be false at runtime)" ; \

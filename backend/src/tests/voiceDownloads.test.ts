@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,9 +130,19 @@ function checksumViolations(content: string): string[] {
   const voiceStage = stages.find((stage) => stage.name === 'voice');
   if (!voiceStage) return ['Missing voice stage'];
   const voiceArgs = parseArgs(voiceStage.lines);
-  const commands = voiceRun(content, 'voice').split(/\s*&&\s*/);
+  const commands = voiceRun(content, 'voice').split(/\s*;\s*/);
   const violations: string[] = [];
+  const commit = voiceArgs.find((arg) => arg.name === 'WHISPER_CPP_COMMIT');
+  const clone = commands.findIndex((command) => command.startsWith('git clone '));
+  if (!commit || !/^[a-f0-9]{40}$/.test(commit.value) || clone < 0 ||
+      commands[clone + 1] !== 'head=$(git -C /build/whisper rev-parse HEAD)' ||
+      commands[clone + 2] !== 'if [ "$head" != "$WHISPER_CPP_COMMIT" ]' ||
+      !commands[clone + 3]?.startsWith('then printf ') ||
+      commands[clone + 4] !== 'exit 1' || commands[clone + 5] !== 'fi') {
+    violations.push('Verify whisper.cpp HEAD immediately after cloning');
+  }
   const files = new Map([
+    ['PIPER_RELEASE', '/build/piper.tar.gz'],
     ['WHISPER_MODEL', '/voice/models/ggml-base.en.bin'],
     ['PIPER_VOICE', '/voice/piper-voices/en_US-amy-medium.onnx'],
     ['PIPER_VOICE_CONFIG', '/voice/piper-voices/en_US-amy-medium.onnx.json'],
@@ -144,7 +155,8 @@ function checksumViolations(content: string): string[] {
   }
   for (const [prefix, fileName] of files) {
     const urlArg = voiceArgs.find((arg) => arg.name === `${prefix}_URL`);
-    if (!urlArg || !urlArg.value.endsWith(fileName.slice(fileName.lastIndexOf('/')))) {
+    const suffix = prefix === 'PIPER_RELEASE' ? '/piper_linux_x86_64.tar.gz' : fileName.slice(fileName.lastIndexOf('/'));
+    if (!urlArg || !urlArg.value.endsWith(suffix)) {
       violations.push(`Expected ${prefix}_URL for ${fileName}`);
       continue;
     }
@@ -171,7 +183,11 @@ function checksumViolations(content: string): string[] {
     const download = commands.indexOf(`wget -qO ${fileName} "$${urlArg.name}"`);
     const check = `printf '%s  %s\\n' "$${checksumArg.name}" ${fileName} | sha256sum -c -`;
     const next = commands[download + 1];
-    if (download < 0 || (next !== check && !next?.startsWith(`${check} ; else `))) {
+    if (prefix === 'PIPER_RELEASE' &&
+        commands.findIndex((command) => command.startsWith('tar ')) !== download + 2) {
+      violations.push('Verify Piper before extraction');
+    }
+    if (download < 0 || next !== check) {
       violations.push(
         `backend/Dockerfile: ${fileName} is not verified with sha256sum -c using ${checksumArg.name} in the voice stage`,
       );
@@ -218,6 +234,32 @@ describe.each(['voice', 'runtime'])('%s INSTALL_VOICE', (stage) => {
 });
 
 describe('voice verification', () => {
+  it('stops on a failed checksum even with another command after the branch', () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'stewra-voice-'));
+    try {
+      const program = (name: string, body: string) => {
+        writeFileSync(resolve(root, name), '#!/bin/sh\n' + body + '\n', { mode: 0o700 });
+      };
+      for (const name of ['apt-get', 'cmake', 'cp', 'wget', 'tar', 'rm', 'mkdir']) {
+        program(name, 'exit 0');
+      }
+      program('git', 'if [ "$3" = rev-parse ]; then echo "$WHISPER_CPP_COMMIT"; fi');
+      program('nproc', 'echo 1');
+      program('sha256sum', 'echo checksum-failed >&2; exit 42');
+      const run = voiceRun(dockerfile, 'voice');
+      const result = spawnSync('/bin/sh', ['-c', run + '\necho REACHED'], {
+        cwd: root, encoding: 'utf8',
+        env: { PATH: root, INSTALL_VOICE: 'true', WHISPER_CPP_COMMIT: '8a9ad7844d6e2a10cddf4b92de4089d7ac2b14a9' },
+      });
+      if (result.error) throw result.error;
+      expect(result.stderr.trim()).toBe('checksum-failed');
+      expect(result.status).toBe(42);
+      expect(result.stdout).not.toContain('REACHED');
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  });
+
   it('checks each download and the runtime transcript', () => {
     expect(checksumViolations(dockerfile)).toEqual([]);
     expect(transcriptViolations(dockerfile)).toEqual([]);
@@ -227,6 +269,11 @@ describe('voice verification', () => {
     ['swapped checksums', dockerfile.replace(/\$(WHISPER_MODEL|PIPER_VOICE)_SHA256/g,
       (_, name: string) => name === 'WHISPER_MODEL' ? '$PIPER_VOICE_SHA256' : '$WHISPER_MODEL_SHA256')],
     ['missing checksum check', dockerfile.replace('| sha256sum -c -', '')],
+    ['missing archive digest', dockerfile.replace(/^ARG PIPER_RELEASE_SHA256=.*$/m, '')],
+    ['late archive check', dockerfile.replace(/( +printf .*PIPER_RELEASE_SHA256.*\n)( +tar .*\n)/, '$2$1')],
+    ['missing commit pin', dockerfile.replace(/^ARG WHISPER_CPP_COMMIT=.*$/m, '')],
+    ['wrong revision', dockerfile.replace('rev-parse HEAD', 'rev-parse HEAD~1')],
+    ['ignored mismatch', dockerfile.replace('exit 1; \\', 'exit 0; \\')],
   ])('detects %s', (_, changed) => {
     expect(changed).not.toBe(dockerfile);
     expect(checksumViolations(changed)).not.toEqual([]);
@@ -236,7 +283,7 @@ describe('voice verification', () => {
     ['missing transcript block', dockerfile.replace(/if ! grep -qi 'kitchen'[\s\S]*?fi;/, '')],
     ['missing table', dockerfile.replace(" || ! grep -qi 'table' /tmp/voice-smoke-out.txt", '')],
     ['missing kitchen', dockerfile.replace("! grep -qi 'kitchen' /tmp/voice-smoke-out.txt || ", '')],
-    ['missing failure exit', dockerfile.replace('exit 1;', '')],
+    ['missing failure exit', dockerfile.replace(/(if ! grep -qi 'kitchen'[\s\S]*?)exit 1;/, '$1')],
   ])('detects %s', (_, changed) => {
     expect(changed).not.toBe(dockerfile);
     expect(transcriptViolations(changed)).not.toEqual([]);

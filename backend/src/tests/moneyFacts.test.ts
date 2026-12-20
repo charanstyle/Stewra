@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   extractMoneyFacts,
   type MoneyAccountSnapshot,
@@ -12,15 +12,13 @@ import {
  * currencies → no invented single total, and nothing resembling a raw record in any fact.
  */
 
-const NOW = new Date('2026-08-13T12:00:00');
+const NOW = new Date('2026-08-13T00:00:00Z');
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /** YYYY-MM-DD for `days` before NOW. */
 function daysAgo(days: number): string {
   const d = new Date(NOW.getTime() - days * MS_PER_DAY);
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
+  return d.toISOString().slice(0, 10);
 }
 
 function checking(availableMicros: bigint): MoneyAccountSnapshot {
@@ -48,6 +46,22 @@ function charge(
     ...overrides,
   };
 }
+
+describe('UTC spending window', () => {
+  const originalZone = process.env['TZ'];
+  afterEach(() => {
+    if (originalZone === undefined) delete process.env['TZ'];
+    else process.env['TZ'] = originalZone;
+  });
+
+  it.each(['America/Los_Angeles', 'Asia/Bangkok', 'UTC'])('includes both endpoints in %s', (zone) => {
+    process.env['TZ'] = zone;
+    const spending = [charge('Today', 300, 0), charge('Boundary', 150, 30), charge('Older', 90, 31)];
+    expect(extractMoneyFacts([checking(60_000_000n)], spending, NOW)).toEqual([
+      'At your recent spending pace (about 15.00 USD/day), your bank balance of about 60.00 USD covers roughly 4 more days',
+    ]);
+  });
+});
 
 describe('low-balance projection', () => {
   it('projects runway from the recent spending pace when it is short', () => {

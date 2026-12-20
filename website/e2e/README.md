@@ -16,7 +16,7 @@ context per user (`ctxA`/`ctxB`), seeded before its first navigation.
 
 ## Prerequisites
 
-- **Node 18+** and this folder's deps: `npm install` (its `postinstall` runs
+- **Node 24+** and this folder's deps: `npm install` (its `postinstall` runs
   `playwright install chromium`).
 - **Two email-verified QA users who are contacts of each other**, identified by
   **email + password** (no pasted tokens — the suite logs in via the real API once per
