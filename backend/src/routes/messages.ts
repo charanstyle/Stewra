@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
+import { acceptUpload } from '../middleware/acceptUpload.js';
 import { messagesController } from '../controllers/messagesController.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { requireEmailVerification } from '../middleware/requireEmailVerification.js';
@@ -23,7 +24,7 @@ router.post('/', requireAuth, verified, (req, res) => {
   void messagesController.send(req, res);
 });
 
-router.post('/voice', requireAuth, verified, uploadAudio, (req, res) => {
+router.post('/voice', requireAuth, verified, acceptUpload(uploadAudio), (req, res) => {
   void messagesController.sendVoice(req, res);
 });
 

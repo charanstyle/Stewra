@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
+import { acceptUpload } from '../middleware/acceptUpload.js';
 import { avatarController } from '../controllers/avatarController.js';
 import { accountController } from '../controllers/accountController.js';
 import { requireAuth } from '../middleware/requireAuth.js';
@@ -20,7 +21,7 @@ const uploadAvatar = multer({
   limits: { fileSize: config.uploads.maxBytes, files: 1 },
 }).single('avatar');
 
-router.post('/me/avatar', requireAuth, verified, uploadAvatar, (req, res) => {
+router.post('/me/avatar', requireAuth, verified, acceptUpload(uploadAvatar), (req, res) => {
   void avatarController.upload(req, res);
 });
 

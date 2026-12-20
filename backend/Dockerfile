@@ -102,7 +102,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 ca-cer
 # from mutating its global install at runtime; HOME (/root) stays writable for its per-invocation config.
 ARG CLAUDE_CODE_VERSION=latest
 ENV DISABLE_AUTOUPDATER=1
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+# Claude Code's postinstall fetches its native binary.
+RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
     && claude --version
 
 # The workspace at runtime: node_modules (with the @stewra/* symlinks into packages/), the built

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
+import { acceptUpload, isClientUploadError } from '../../middleware/acceptUpload.js';
+import { warnRejectedRequest } from '../../middleware/errorHandler.js';
 import type { ApiResponse } from '@stewra/shared-types';
 import { contactsController } from '../controllers/contactsController.js';
 import { contactImportsController } from '../controllers/contactImportsController.js';
@@ -64,16 +66,11 @@ const uploadCsv = multer({
   limits: { fileSize: 8 * 1024 * 1024, files: 1 },
 }).single('file');
 
-/**
- * Multer's own failures, answered in this route's voice.
- *
- * Without this an oversized upload reaches the generic error handler as an unhandled exception and
- * becomes a 500 with an alert attached — a request that is entirely the client's to fix, reported as
- * our fault. Same argument as `318167b` and `6a2c983`: a malformed request is a 400 at the paste.
- */
-const acceptCsv = (req: Request, res: Response, next: NextFunction): void => {
+// Preserve the import-specific messages and 400 response for client-side Multer failures.
+const acceptCsv = acceptUpload((req, res, next) => {
   uploadCsv(req, res, (error: unknown) => {
-    if (error instanceof multer.MulterError) {
+    if (isClientUploadError(error)) {
+      warnRejectedRequest(req, 400, error.code);
       const body: ApiResponse<never> = {
         success: false,
         error: {
@@ -88,13 +85,9 @@ const acceptCsv = (req: Request, res: Response, next: NextFunction): void => {
       res.status(400).json(body);
       return;
     }
-    if (error !== null && error !== undefined) {
-      next(error);
-      return;
-    }
-    next();
+    next(error);
   });
-};
+});
 
 router.post(
   '/contacts/import',

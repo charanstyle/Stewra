@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import multer from 'multer';
+import { isClientUploadError } from './acceptUpload.js';
 import * as Sentry from '@sentry/node';
 import type { ApiResponse } from '@stewra/shared-types';
 import { AppError } from '../utils/errors.js';
@@ -41,8 +41,12 @@ function requestErrorMessage(status: number): string {
   }
 }
 
+export function warnRejectedRequest(req: Request, status: number, type: string | undefined): void {
+  logger.warn('Request rejected', { method: req.method, path: req.baseUrl + req.path, status, type });
+}
+
 /** Render operational and request errors. Report unexpected failures to Sentry. */
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   if (err instanceof AppError) {
     const details = err.details.map((d) => ({ field: d.field, message: d.message }));
     const body: ApiResponse<never> = {
@@ -53,7 +57,9 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  if (err instanceof multer.MulterError) {
+  if (isClientUploadError(err)) {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    warnRejectedRequest(req, status, err.code);
     const body: ApiResponse<never> = {
       success: false,
       error: {
@@ -62,11 +68,21 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
         details: [{ field: err.field ?? 'file', message: err.code }],
       },
     };
-    res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json(body);
+    res.status(status).json(body);
+    return;
+  }
+
+  if (err instanceof URIError && 'status' in err && err.status === 400) {
+    const body: ApiResponse<never> = {
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid URL parameter', details: [] },
+    };
+    res.status(400).json(body);
     return;
   }
 
   if (isExposedClientError(err)) {
+    warnRejectedRequest(req, err.status, 'type' in err && typeof err.type === 'string' ? err.type : undefined);
     const body: ApiResponse<never> = {
       success: false,
       error: { code: 'VALIDATION_ERROR', message: requestErrorMessage(err.status), details: [] },
