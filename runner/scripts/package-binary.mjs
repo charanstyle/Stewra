@@ -64,7 +64,7 @@ execFileSync(
     '--bundle',
     '--platform=node',
     '--format=cjs',
-    '--target=node22',
+    '--target=node24',
     // ws's optional native accelerators can't be require()d from disk inside a single-executable app.
     // Aliasing them to a throwing stub (instead of leaving them external) means the bundle makes NO
     // runtime require() of a non-builtin — which also removes Node's SEA "require() supports built-in

@@ -4,7 +4,7 @@
 # Deliberately thin: node, three runtime deps (undici, zod, shared-types), and ~600 lines of our own
 # code. The whole point of splitting this out of the backend is that its attack surface is small
 # enough to read end to end — every dependency added here is a dependency that can reach the socket.
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 
 # Manifests first, for layer caching on source-only changes. Only the workspaces this image needs are
@@ -22,7 +22,7 @@ COPY provisioner provisioner
 COPY tsconfig.base.json ./
 RUN npm run build:types && npm run build -w @stewra/provisioner
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 

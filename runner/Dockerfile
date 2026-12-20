@@ -11,7 +11,7 @@
 # Supply them (and each harness's provider login) at RUNTIME. See runner/CLOUD_VM.md.
 
 # ── build stage: compile @stewra/shared-types + the runner from the monorepo ──────────────────────────
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 # Manifests first so `npm ci` caches until a dependency actually changes. `tsconfig.base.json` comes with
 # them because every workspace's tsconfig extends it — without it `tsc` fails with TS5083 at build time.
@@ -27,7 +27,7 @@ RUN npm run build -w @stewra/shared-types \
  && npm prune --omit=dev
 
 # ── runtime stage: node + git + gh, and nothing else ──────────────────────────────────────────────────
-FROM node:22-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime
 # git: clone / worktree / push.  gh: open PRs.  openssh-client: SSH remotes / deploy keys.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gnupg \

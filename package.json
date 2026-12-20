@@ -14,7 +14,7 @@
     "provisioner"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "build:types": "npm run build -w @stewra/shared-types",
