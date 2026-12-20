@@ -93,8 +93,9 @@ USER root
 # Install scripts run deliberately: `@anthropic-ai/claude-code` fetches its native binary in a postinstall,
 # and with `--ignore-scripts` the package installs "successfully" but every invocation fails with
 # "claude native binary not installed" — a broken image that builds green. The verification below turns
-# that from a runtime discovery into a build failure.
-RUN npm install -g \
+# that from a runtime discovery into a build failure. Explicitly approve only Claude Code's
+# postinstall so npm can still warn about other packages with unapproved scripts.
+RUN npm install -g --allow-scripts=@anthropic-ai/claude-code \
       @anthropic-ai/claude-code@2.1.220 \
       @agentclientprotocol/claude-agent-acp@0.64.2 \
  && claude --version \
