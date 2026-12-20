@@ -45,7 +45,12 @@ ARG PIPER_VOICE_CONFIG_URL=https://huggingface.co/rhasspy/piper-voices/resolve/3
 ARG PIPER_VOICE_CONFIG_SHA256=95a23eb4d42909d38df73bb9ac7f45f597dbfcde2d1bf9526fdeaf5466977d77
 WORKDIR /build
 RUN mkdir -p /voice/bin /voice/models /voice/piper /voice/piper-voices
-RUN set -e; if [ "$INSTALL_VOICE" = "true" ]; then \
+RUN set -e; \
+    case "$INSTALL_VOICE" in \
+      true|false) ;; \
+      *) printf "INSTALL_VOICE='%s' must be true or false\n" "$INSTALL_VOICE" >&2; exit 1 ;; \
+    esac; \
+    if [ "$INSTALL_VOICE" = "true" ]; then \
       apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git wget ca-certificates && \
       # whisper.cpp — static libs so whisper-cli is self-contained apart from libc/libgomp/libstdc++.
@@ -121,6 +126,10 @@ COPY --from=voice /voice /opt/voice
 # image (matching backend/src/services/sttService.ts normalization). Skipped openly when
 # INSTALL_VOICE=false.
 RUN set -e; \
+    case "$INSTALL_VOICE" in \
+      true|false) ;; \
+      *) printf "INSTALL_VOICE='%s' must be true or false\n" "$INSTALL_VOICE" >&2; exit 1 ;; \
+    esac; \
     if [ "$INSTALL_VOICE" = "true" ]; then \
       printf 'Hello from the kitchen table.\n' > /tmp/voice-smoke-in.txt; \
       /opt/voice/piper/piper \

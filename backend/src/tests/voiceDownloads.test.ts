@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,6 +115,134 @@ function extractRunBlocks(lines: readonly IndexedLine[]): string[] {
   return blocks;
 }
 
+function voiceRun(content: string, name: string): string {
+  const stage = parseStages(content).find((entry) => entry.name === name);
+  if (!stage) throw new Error(`Missing stage ${name}`);
+  const runs = extractRunBlocks(stage.lines).filter((block) => block.includes('$INSTALL_VOICE'));
+  const [run] = runs;
+  if (!run || runs.length !== 1) throw new Error(`Expected one INSTALL_VOICE step in ${name}`);
+  return run.replace(/^RUN\s+/, '').replace(/\\\n/g, '');
+}
+
+function checksumViolations(content: string): string[] {
+  const stages = parseStages(content);
+  const voiceStage = stages.find((stage) => stage.name === 'voice');
+  if (!voiceStage) return ['Missing voice stage'];
+  const voiceArgs = parseArgs(voiceStage.lines);
+  const commands = voiceRun(content, 'voice').split(/\s*&&\s*/);
+  const violations: string[] = [];
+  const files = new Map([
+    ['WHISPER_MODEL', '/voice/models/ggml-base.en.bin'],
+    ['PIPER_VOICE', '/voice/piper-voices/en_US-amy-medium.onnx'],
+    ['PIPER_VOICE_CONFIG', '/voice/piper-voices/en_US-amy-medium.onnx.json'],
+  ]);
+  for (const arg of voiceArgs) {
+    if (arg.name.endsWith('_URL') && /huggingface\.co|\.(?:bin|onnx|onnx\.json)$/i.test(arg.value)
+        && !files.has(arg.name.slice(0, -4))) {
+      violations.push(`Missing verification rule for ${arg.name}`);
+    }
+  }
+  for (const [prefix, fileName] of files) {
+    const urlArg = voiceArgs.find((arg) => arg.name === `${prefix}_URL`);
+    if (!urlArg || !urlArg.value.endsWith(fileName.slice(fileName.lastIndexOf('/')))) {
+      violations.push(`Expected ${prefix}_URL for ${fileName}`);
+      continue;
+    }
+    const checksumArg = voiceArgs.find((arg) => arg.name === `${prefix}_SHA256`);
+    if (checksumArg === undefined) {
+      violations.push(
+        `backend/Dockerfile:${urlArg.lineNumber}: ${urlArg.name} (${fileName}) has no matching checksum ARG (expected ${prefix}_SHA256 beside it)`,
+      );
+      continue;
+    }
+
+    if (!/^[0-9a-f]{64}$/.test(checksumArg.value)) {
+      violations.push(
+        `backend/Dockerfile:${checksumArg.lineNumber}: ${checksumArg.name}="${checksumArg.value}" must be a 64-character lowercase hex SHA-256 digest`,
+      );
+    }
+
+    if (Math.abs(checksumArg.lineNumber - urlArg.lineNumber) > 2) {
+      violations.push(
+        `backend/Dockerfile:${checksumArg.lineNumber}: ${checksumArg.name} must be declared beside ${urlArg.name} (line ${urlArg.lineNumber})`,
+      );
+    }
+
+    const download = commands.indexOf(`wget -qO ${fileName} "$${urlArg.name}"`);
+    const check = `printf '%s  %s\\n' "$${checksumArg.name}" ${fileName} | sha256sum -c -`;
+    const next = commands[download + 1];
+    if (download < 0 || (next !== check && !next?.startsWith(`${check} ; else `))) {
+      violations.push(
+        `backend/Dockerfile: ${fileName} is not verified with sha256sum -c using ${checksumArg.name} in the voice stage`,
+      );
+    }
+  }
+
+  return violations;
+}
+
+function transcriptViolations(content: string): string[] {
+  const run = voiceRun(content, 'runtime');
+  const output = '/tmp/voice-smoke-out';
+  const whisper = run.indexOf('/opt/voice/bin/whisper-cli ');
+  const flags = run.indexOf(`-otxt -of ${output} `, whisper);
+  const guard = `if ! grep -qi 'kitchen' ${output}.txt || ! grep -qi 'table' ${output}.txt; then `;
+  const start = run.indexOf(guard, flags);
+  const end = run.indexOf('fi;', start);
+  if (whisper < 0 || flags < 0 || start < 0 || end < 0 ||
+      !/;\s*exit 1;\s*$/.test(run.slice(start, end))) {
+    return ['Whisper must fail the build if its transcript lacks kitchen or table'];
+  }
+  return [];
+}
+
+const dockerfile = readFileSync(DOCKERFILE_PATH, 'utf8');
+
+describe.each(['voice', 'runtime'])('%s INSTALL_VOICE', (stage) => {
+  it.each(['ture', '', 'false'])('handles "%s"', (value) => {
+    const result = spawnSync('sh', ['-c', voiceRun(dockerfile, stage)], {
+      env: { INSTALL_VOICE: value }, encoding: 'utf8',
+    });
+    if (result.error) throw result.error;
+    expect(result.status).not.toBeNull();
+    if (value === 'false') {
+      expect(result.status).toBe(0);
+    } else {
+      expect(result.status).not.toBe(0);
+      const message = result.stdout + result.stderr;
+      expect(message).toContain(`INSTALL_VOICE='${value}'`);
+      expect(message).toContain('true');
+      expect(message).toContain('false');
+    }
+  });
+});
+
+describe('voice verification', () => {
+  it('checks each download and the runtime transcript', () => {
+    expect(checksumViolations(dockerfile)).toEqual([]);
+    expect(transcriptViolations(dockerfile)).toEqual([]);
+  });
+
+  it.each([
+    ['swapped checksums', dockerfile.replace(/\$(WHISPER_MODEL|PIPER_VOICE)_SHA256/g,
+      (_, name: string) => name === 'WHISPER_MODEL' ? '$PIPER_VOICE_SHA256' : '$WHISPER_MODEL_SHA256')],
+    ['missing checksum check', dockerfile.replace('| sha256sum -c -', '')],
+  ])('detects %s', (_, changed) => {
+    expect(changed).not.toBe(dockerfile);
+    expect(checksumViolations(changed)).not.toEqual([]);
+  });
+
+  it.each([
+    ['missing transcript block', dockerfile.replace(/if ! grep -qi 'kitchen'[\s\S]*?fi;/, '')],
+    ['missing table', dockerfile.replace(" || ! grep -qi 'table' /tmp/voice-smoke-out.txt", '')],
+    ['missing kitchen', dockerfile.replace("! grep -qi 'kitchen' /tmp/voice-smoke-out.txt || ", '')],
+    ['missing failure exit', dockerfile.replace('exit 1;', '')],
+  ])('detects %s', (_, changed) => {
+    expect(changed).not.toBe(dockerfile);
+    expect(transcriptViolations(changed)).not.toEqual([]);
+  });
+});
+
 describe('backend/Dockerfile voice downloads and runtime smoke check', () => {
   it('pins every huggingface.co URL to a full 40-hex commit SHA under /resolve/<sha>/', () => {
     const content = readFileSync(DOCKERFILE_PATH, 'utf8');
@@ -141,77 +270,6 @@ describe('backend/Dockerfile voice downloads and runtime smoke check', () => {
     });
 
     expect(hfUrls.length).toBeGreaterThanOrEqual(3);
-    expect(violations).toEqual([]);
-  });
-
-  it('declares a 64-hex SHA-256 ARG for every downloaded model or voice file and verifies each with sha256sum -c', () => {
-    const content = readFileSync(DOCKERFILE_PATH, 'utf8');
-    const stages = parseStages(content);
-    const voiceStage = stages.find((stage) => stage.name === 'voice');
-    expect(voiceStage).toBeDefined();
-    if (voiceStage === undefined) return;
-
-    const voiceArgs = parseArgs(voiceStage.lines);
-    const modelUrlArgs = voiceArgs.filter(
-      (arg) =>
-        arg.name.endsWith('_URL') &&
-        (/\.(?:bin|onnx|onnx\.json)$/i.test(arg.value) || /huggingface\.co/i.test(arg.value)),
-    );
-
-    expect(modelUrlArgs.length).toBeGreaterThanOrEqual(3);
-
-    const runBlocks = extractRunBlocks(voiceStage.lines);
-    const checksumRunBlocks = runBlocks.filter((block) => /\bsha256sum\s+(?:-c|--check)\b/.test(block));
-    const violations: string[] = [];
-
-    for (const urlArg of modelUrlArgs) {
-      const prefix = urlArg.name.slice(0, -'_URL'.length);
-      const pathSegments = urlArg.value.split('/');
-      const fileName = pathSegments[pathSegments.length - 1];
-      if (fileName === undefined || fileName.length === 0) {
-        violations.push(
-          `backend/Dockerfile:${urlArg.lineNumber}: ${urlArg.name} does not end with a filename`,
-        );
-        continue;
-      }
-
-      const candidateNames = new Set([
-        `${prefix}_SHA256`,
-        `${prefix}_CHECKSUM`,
-        `${prefix}_SHA256SUM`,
-      ]);
-      const checksumArg = voiceArgs.find((arg) => candidateNames.has(arg.name));
-
-      if (checksumArg === undefined) {
-        violations.push(
-          `backend/Dockerfile:${urlArg.lineNumber}: ${urlArg.name} (${fileName}) has no matching checksum ARG (expected ${prefix}_SHA256 beside it)`,
-        );
-        continue;
-      }
-
-      if (!/^[0-9a-f]{64}$/.test(checksumArg.value)) {
-        violations.push(
-          `backend/Dockerfile:${checksumArg.lineNumber}: ${checksumArg.name}="${checksumArg.value}" must be a 64-character lowercase hex SHA-256 digest`,
-        );
-      }
-
-      if (Math.abs(checksumArg.lineNumber - urlArg.lineNumber) > 2) {
-        violations.push(
-          `backend/Dockerfile:${checksumArg.lineNumber}: ${checksumArg.name} must be declared beside ${urlArg.name} (line ${urlArg.lineNumber})`,
-        );
-      }
-
-      const argRefPattern = new RegExp(`\\$\\{?${checksumArg.name}\\}?`);
-      const verifiedInRun = checksumRunBlocks.some(
-        (block) => argRefPattern.test(block) && block.includes(fileName),
-      );
-      if (!verifiedInRun) {
-        violations.push(
-          `backend/Dockerfile: ${fileName} is not verified with sha256sum -c using $${checksumArg.name} in the voice stage`,
-        );
-      }
-    }
-
     expect(violations).toEqual([]);
   });
 

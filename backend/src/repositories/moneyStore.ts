@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { db } from '../database/index.js';
 
 /**
@@ -201,7 +202,7 @@ export class MoneyTransactionRepository {
       .selectFrom('money_transactions')
       .selectAll()
       .where('connection_id', '=', connectionId)
-      .where('posted_at', '>=', new Date(`${sinceDate}T00:00:00`))
+      .where('posted_at', '>=', sql<Date>`${sinceDate}::date`)
       .orderBy('posted_at', 'asc')
       .execute();
     return rows.map((r) => ({
@@ -218,12 +219,9 @@ export class MoneyTransactionRepository {
   }
 }
 
-/** pg `date` arrives as a Date at local midnight; render it back to the YYYY-MM-DD it stores. */
+/** Our pg date parser returns midnight UTC. Keep the stored calendar day in UTC. */
 function toDateOnly(value: Date): string {
-  const y = value.getFullYear();
-  const m = String(value.getMonth() + 1).padStart(2, '0');
-  const d = String(value.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return value.toISOString().slice(0, 10);
 }
 
 export interface MoneySyncStateRow {
